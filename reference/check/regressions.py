@@ -26,6 +26,7 @@ from reference.check.harness import (
   PLATFORM,
   Bundle,
   Traced,
+  check_resolver,
   expect,
   first_message,
   rejected,
@@ -285,7 +286,7 @@ async def check_extension_layers(transport: str, bundle: Bundle):
 
 
 async def check_cart_conversion(transport: str, bundle: Bundle):
-  """Exercise reference-only cart conversion, retries and cancellation."""
+  """Exercise cart precedence, conversion retries and cancellation."""
   line = {"item": {"id": "var_poster_pack_digital"}, "quantity": 1}
   inline = {
     "line_items": [{**line, "quantity": 2}],
@@ -293,52 +294,21 @@ async def check_cart_conversion(transport: str, bundle: Bundle):
     "context": {"address_country": "CA"},
     "discounts": {"codes": ["WELCOME10"]},
   }
-  signals = {"dev.ucp.buyer_ip": "198.51.100.1"}
-  calls = []
   async with world(transport, "discount") as platform:
-    for index, items in enumerate(([line], []), 1):
+    # Empty values are authoritative too; they must not fall back to inline
+    # line items, Buyer, context or discount codes.
+    for items in ([line], []):
       cart = await platform.send("create_cart", {"line_items": items})
-
-      # Recognized checkout-state inputs (base and negotiated extensions) are
-      # rejected alongside cart_id without creating a checkout.
-      disallowed = [
-        {"line_items": inline["line_items"]},
-        {"line_items": []},
-        {"buyer": BUYER},
-        {"context": inline["context"]},
-        {"payment": {}},
-        {"discounts": inline["discounts"]},
-      ]
-      for extra in disallowed:
-        await rejected(
-          platform,
-          400,
-          None,
-          "create_checkout",
-          {"cart_id": cart["id"], **extra},
-        )
-
-      # Request-scoped signals, attribution and unknown properties may
-      # accompany cart_id.
-      body = {
-        "cart_id": cart["id"],
-        "signals": signals,
-        "attribution": {"utm_source": "test"},
-        "com.example.extra": "ignored",
-      }
+      body = {"cart_id": cart["id"], **inline}
       key = str(uuid.uuid5(uuid.NAMESPACE_URL, cart["id"]))
       once = await platform.send("create_checkout", body, key=key)
-      expect(
-        once["id"] == f"chk_{index}",
-        "conversion: rejected create_checkout created a checkout",
-      )
       for field in ("buyer", "context", "discounts"):
-        expect(field not in once, f"conversion: unexpected {field} in checkout")
+        expect(field not in once, f"conversion: inline {field} leaked")
       expect(
         once["line_items"] == cart["line_items"],
-        "conversion: checkout items differ from cart contents",
+        "conversion: inline line items replaced cart contents",
       )
-      expect(once["status"] == "incomplete", "conversion: unexpected status")
+      expect(once["status"] == "incomplete", "conversion: Buyer leaked")
 
       # Distinct requests still resolve to the same active checkout.
       twice = await platform.send("create_checkout", {"cart_id": cart["id"]})
@@ -378,24 +348,87 @@ async def check_cart_conversion(transport: str, bundle: Bundle):
       checkout["status"] == "ready_for_complete", "inline checkout: status"
     )
     for index, call in enumerate(platform.calls, 1):
-      if "reply" in call:
-        label = f"{transport}/cart-conversion #{index} {call['operation']}"
-        bundle.check_call(call, label)
-        bundle.check_models(call, label)
-    calls.extend(platform.calls)
+      label = f"{transport}/cart-conversion #{index} {call['operation']}"
+      bundle.check_call(call, label)
+      bundle.check_models(call, label)
+    return platform.calls
 
-  # Without the discount extension, `discounts` is an unknown property and
-  # remains tolerated alongside cart_id under open-schema rules.
+
+async def check_incomplete_contract(transport: str, bundle: Bundle):
+  """Verify incomplete responses carry a reason and schema enforces it."""
+  line = {"item": {"id": "var_poster_pack_digital"}, "quantity": 1}
+  payment = {
+    "payment": {
+      "instruments": [
+        {"id": "i1", "handler_id": "mock_pay", "type": "mock_instrument"}
+      ]
+    }
+  }
   async with world(transport, "core") as platform:
-    cart = await platform.send("create_cart", {"line_items": [line]})
-    checkout = await platform.send(
-      "create_checkout",
-      {"cart_id": cart["id"], "discounts": inline["discounts"]},
-    )
-    expect("discounts" not in checkout, "core: discounts without the extension")
-    expect(
-      checkout["line_items"] == cart["line_items"],
-      "core: cart items changed",
-    )
-    calls.extend(platform.calls)
-  return calls
+    business = platform.business
+    created = await platform.send("create_checkout", {"line_items": []})
+    replies = [
+      created,
+      await platform.send("get_checkout", id=created["id"]),
+      await platform.send(
+        "update_checkout", {"line_items": [line]}, created["id"]
+      ),
+      await platform.send("complete_checkout", payment, created["id"]),
+    ]
+    for reply in replies:
+      expect(reply["status"] == "incomplete", "incomplete: unexpected status")
+      recoverable = [
+        message
+        for message in reply.get("messages", [])
+        if message["type"] == "error" and message["severity"] == "recoverable"
+      ]
+      expect(recoverable, "incomplete: missing recoverable error")
+    for index, call in enumerate(platform.calls, 1):
+      label = f"{transport}/incomplete #{index} {call['operation']}"
+      bundle.check_call(call, label)
+      bundle.check_models(call, label)
+      check_resolver(call, business, label)
+    if transport == "rest":
+      schema = {"$ref": "#/$defs/Checkout"}
+      bare = {k: v for k, v in created.items() if k != "messages"}
+      bundle.validate(schema, created, "incomplete/valid-recoverable")
+      actions = {"com.example.identity.verify": [{"id": "verify_1"}]}
+      bundle.validate(schema, {**bare, "actions": actions}, "incomplete/action")
+      constraints = {"required": ["buyer"]}
+      bundle.validate(
+        schema,
+        {**bare, "ucp": {**bare["ucp"], "request_constraints": constraints}},
+        "incomplete/request-constraints",
+      )
+      warning = {"type": "warning", "code": "note", "content": "Warning."}
+      unrecoverable = {
+        "type": "error",
+        "code": "out_of_stock",
+        "content": "Out of stock.",
+        "severity": "unrecoverable",
+      }
+      empty_content = {**created["messages"][0], "content": ""}
+      for name, bad in (
+        ("bare", bare),
+        ("empty-messages", {**bare, "messages": []}),
+        ("warning-only", {**bare, "messages": [warning]}),
+        ("unrecoverable-only", {**bare, "messages": [unrecoverable]}),
+        ("empty-content", {**bare, "messages": [empty_content]}),
+        (
+          "empty-request-constraints",
+          {**bare, "ucp": {**bare["ucp"], "request_constraints": {}}},
+        ),
+        (
+          "path-only-request-constraints",
+          {
+            **bare,
+            "ucp": {**bare["ucp"], "request_constraints": {"path": "$"}},
+          },
+        ),
+      ):
+        try:
+          bundle.validate(schema, bad, f"incomplete/{name}")
+        except AssertionError:
+          continue
+        expect(False, f"incomplete/{name}: schema accepted invalid payload")
+    return platform.calls
