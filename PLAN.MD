@@ -46,7 +46,7 @@ flowchart LR
 3. **Cross-Validator (`ucp-schema validate`):** Evaluates `D-1` payloads against `D` schemas and `D` payloads against `D-1` schemas per `(capability, op, direction)`.
 4. **Advisory Compatibility Manifest (`compatibility-manifest.json`):** Reports per-capability compatibility status (`compatible`, `breaking_for_old_sender`, `breaking_for_new_sender`, `incompatible_both_directions`) and upgrade-order guidance.
    - **PR Gate (`compatibility.yml`):** Fails if a changed capability has no generated witness, or if a breaking direction is detected without a breaking-change notice.
-   - **SDK Sync (`dispatch-sdk-sync.yml`):** Non-blocking; attaches `compatibility_manifest` to `ucp-schemas-updated` so SDKs can surface it (e.g., bundled `compatibility-manifest.json` + migration notes in the sync PR) while leaving profile `version` / `supported_versions` decisions to the implementer.
+   - **SDK Sync (`dispatch-sdk-sync.yml`):** Non-blocking; attaches `compatibility_manifest` to `ucp-schemas-updated` so SDKs can bundle it locally inside the package (e.g., `src/ucp_sdk/compatibility-manifest.json` alongside `openapi.json` and `ucp-lock.json`) for offline inspection and programmatic checks, plus surface migration notes in the sync PR—while leaving profile `version` / `supported_versions` decisions to the implementer.
 
 ---
 
