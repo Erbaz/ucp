@@ -184,19 +184,18 @@ jobs:
           set -euo pipefail
           if [ -n "${INPUT_BASE_REF:-}" ]; then
             BASE_REF="$INPUT_BASE_REF"
-          elif [ "$UCP_REF" = "main" ]; then
-            # Pick the latest release branch older than HEAD, else HEAD~1.
+          else
+            # Pick the latest release branch strictly older than UCP_REF, else HEAD~1.
             BASE_REF="$(git branch -r --list 'origin/release/*' \
               | sed 's|origin/release/||' | tr -d ' ' \
               | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' \
+              | grep -vxF "${UCP_REF#release/}" \
               | sort -V | tail -n 1 || true)"
             if [ -z "$BASE_REF" ]; then
               BASE_REF="HEAD~1"
             else
               BASE_REF="origin/release/$BASE_REF"
             fi
-          else
-            BASE_REF="HEAD~1"
           fi
           BASE_SHA="$(git rev-parse "${BASE_REF}^{commit}")"
           echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
@@ -238,13 +237,10 @@ jobs:
           python3 scripts/compatibility_manifest.py \
             --base-schemas "$GITHUB_WORKSPACE/base-snapshot/source/schemas" \
             --head-schemas source/schemas \
-            --fixtures compatibility/fixtures \
-            --declarations compatibility/declarations.json \
             --base-version base --head-version "$UCP_REF" \
             --base-commit "$BASE_SHA" --head-commit "$HEAD_SHA" \
             --out "$GITHUB_WORKSPACE/compatibility-manifest.json" \
-            --summary-out "$GITHUB_WORKSPACE/compatibility-summary.md" \
-            --strict
+            --summary-out "$GITHUB_WORKSPACE/compatibility-summary.md"
           cat "$GITHUB_WORKSPACE/compatibility-summary.md" >> "$GITHUB_STEP_SUMMARY"
           # Surface implementer guidance in the run log as notices.
           python3 -c '

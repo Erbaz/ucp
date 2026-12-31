@@ -95,13 +95,10 @@ jobs:
           python3 scripts/compatibility_manifest.py \
             --base-schemas "$GITHUB_WORKSPACE/base-snapshot/source/schemas" \
             --head-schemas source/schemas \
-            --fixtures compatibility/fixtures \
-            --declarations compatibility/declarations.json \
             --base-version base --head-version head \
             --base-commit "$BASE_SHA" --head-commit "$HEAD_SHA" \
             --out "$GITHUB_WORKSPACE/compatibility-manifest.json" \
-            --summary-out "$GITHUB_WORKSPACE/compatibility-summary.md" \
-            --strict
+            --summary-out "$GITHUB_WORKSPACE/compatibility-summary.md"
           cat "$GITHUB_WORKSPACE/compatibility-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload compatibility manifest artifact

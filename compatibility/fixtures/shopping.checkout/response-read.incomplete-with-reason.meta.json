@@ -1,9 +1,0 @@
-{
-  "capability": "dev.ucp.shopping.checkout",
-  "schema": "shopping/checkout",
-  "op": "read",
-  "direction": "response",
-  "actor": "business",
-  "authored_at": "head",
-  "description": "Head-version Business response with status incomplete and one recoverable error message."
-}

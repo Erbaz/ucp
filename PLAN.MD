@@ -1,0 +1,58 @@
+# EP Plan: Per-Capability Compatibility & SDK Versioning
+
+> **Discussion:** [#1300](https://github.com/Universal-Commerce-Protocol/ucp/discussions/1300)  
+> **Goal:** Eliminate global version lock-out in UCP negotiation by having CI automatically detect per-capability, directional compatibility between releases (`D-1` → `D`) and emit `compatibility-manifest.json` so SDKs (`python-sdk`, `js-sdk`) stamp `supported_versions` per capability—with **zero** manual PR declarations or hand-written fixtures.
+
+---
+
+## 1. Minimal Baseline (This Commit)
+
+This branch establishes the clean starting layer:
+- **Schema closure & diffing** ([scripts/compatibility_manifest.py](scripts/compatibility_manifest.py)): Computes transitive relative `$ref` closures per `dev.ucp.*` capability (plus `$defs` composing extensions) and identifies direct vs. indirect changes.
+- **Validation runner:** Runs `ucp-schema validate` across `D-1` and `D` snapshots when computed fixtures are supplied.
+- **CI integration:**
+  - [.github/workflows/compatibility.yml](.github/workflows/compatibility.yml): Runs manifest generation on schema PRs.
+  - [.github/workflows/dispatch-sdk-sync.yml](.github/workflows/dispatch-sdk-sync.yml): Generates the manifest (non-blocking) against the previous `release/*` branch and attaches `compatibility_manifest` to the `ucp-schemas-updated` dispatch.
+
+---
+
+## 2. Primary Test Case: PR #1224
+
+PR #1224 (`status: "incomplete"` in `dev.ucp.shopping.checkout` requiring an actionable reason) is our baseline validation target:
+- **`request`:** Unchanged → `compatible` (`[D-1, D]`).
+- **`response`:**
+  - `D-1` bare `incomplete` payload × `D` schema → **FAIL** (`breaking_for_old_sender`).
+  - `D` `incomplete` + `messages[]` payload × `D-1` schema → **PASS**.
+- **Expected manifest outcome:** Unchanged capabilities keep `[D-1, D]`; `dev.ucp.shopping.checkout` bumps response contract to `[D]` while noting `D` Businesses can still serve `D-1` Platforms.
+
+---
+
+## 3. Logical Pipeline Architecture
+
+```mermaid
+flowchart LR
+  S["D-1 & D Schemas"] --> R["1. $ref Closure & Diff"]
+  R -->|"Changed capabilities only"| G["2. Computed Fixture Generator"]
+  G -->|"Minimal branch payloads"| V["3. ucp-schema Cross-Validator"]
+  V -->|"2x2 directional matrix"| C["4. Version Convergence"]
+  C --> M["compatibility-manifest.json"]
+  M --> SDK["5. SDK Sync Workflows"]
+```
+
+1. **`$ref` Closure & Diff:** Prunes unchanged capabilities immediately; catches indirect impacts from shared `common/types/*` edits.
+2. **Computed Fixture Generator:** Mechanically produces minimal valid payloads per schema branch (`required`, `enum`, `if/then`, `anyOf`)—no manual PR fixtures.
+3. **Cross-Validator (`ucp-schema validate`):** Evaluates `D-1` payloads against `D` schemas and `D` payloads against `D-1` schemas per `(capability, op, direction)`.
+4. **Version Convergence:** Maps directional results into per-capability `supported_versions` (`[D-1, D]` for compatible/unchanged; `[D]` + rollout guidance for breaking).
+5. **SDK Sync:** `python-sdk` and `js-sdk` consume `compatibility_manifest` to update capability version stamps selectively.
+
+---
+
+## 4. Variant Branches to Test
+
+We will branch from this minimal baseline to prototype and benchmark three computed-fixture strategies against PR #1224 and other schema changes:
+
+| Branch / Variant | Strategy | What to Evaluate |
+| :--- | :--- | :--- |
+| **Variant A** (`doc-extracted`) | Extract `<!-- ucp:example -->` blocks from `docs/` via `scripts/validate_examples.py` and cross-validate. | Zero generation code, but only covers documented scenarios. |
+| **Variant B** (`schema-synthesized`) | Walk resolved `D-1` & `D` schemas to synthesize minimal valid payloads per `enum` / `oneOf` / `if-then` branch. | Full branch coverage without docs, watch for combinatorial blowup. |
+| **Variant C** (`diff-scoped-hybrid`) | Diff resolved `D-1` vs `D` schemas first to isolate changed paths/branches, then synthesize/extract **only** for those paths. | Speed + precision; avoids generating payloads for untouched subtrees. |

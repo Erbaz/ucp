@@ -26,13 +26,11 @@ Two inputs are compared:
   * `--head-schemas`: the candidate `source/schemas/` tree.
 
 For every capability whose `$ref` closure (including shared schemas) differs,
-frozen fixtures from `--fixtures` are validated against both snapshots using
-`ucp-schema validate`. The four results per fixture give the directional
-matrix: old payload x new schema, and new payload x old schema.
+computed fixtures (when supplied via `--fixtures`) can be validated against
+both snapshots using `ucp-schema validate`. The four results per fixture give
+the directional matrix: old payload x new schema, and new payload x old schema.
 
-Optionally `--declarations` carries the PR's declared classification; `--strict`
-fails when an affected capability has no declaration or the fixtures contradict
-it. `--summary-out` writes a Markdown summary suitable for $GITHUB_STEP_SUMMARY.
+`--summary-out` writes a Markdown summary suitable for $GITHUB_STEP_SUMMARY.
 
 No third-party Python dependencies; requires the `ucp-schema` binary on PATH.
 """
@@ -305,28 +303,20 @@ def upgrade_guidance(direction: str, old_to_new_ok: bool, new_to_old_ok: bool):
   }
 
 
-def build_manifest(args) -> tuple[dict, list[str]]:
-  """Build the compatibility manifest and a list of strict-mode errors."""
+def build_manifest(args) -> dict:
+  """Build the compatibility manifest for two schema snapshots."""
   base_root, head_root = Path(args.base_schemas), Path(args.head_schemas)
   if not base_root.is_dir() or not head_root.is_dir():
     raise ValueError("Both --base-schemas and --head-schemas must be dirs")
 
   caps, diff = affected_capabilities(base_root, head_root)
-  fixtures = catalog_fixtures(Path(args.fixtures))
-  declarations = load_json(Path(args.declarations)) or {}
+  fixtures = catalog_fixtures(Path(args.fixtures)) if args.fixtures else []
   dependents = composed_capabilities(base_root)
   for name, exts in composed_capabilities(head_root).items():
     dependents.setdefault(name, set()).update(exts)
-  errors: list[str] = []
   capabilities_out: list[dict] = []
 
   for name, info in caps.items():
-    decl = declarations.get(name)
-    if args.strict and decl is None and info["direct"]:
-      errors.append(
-        f"{name}: directly changed capability has no compatibility declaration"
-      )
-
     directions_out = {}
     for direction in ("request", "response"):
       cases = [
@@ -374,7 +364,7 @@ def build_manifest(args) -> tuple[dict, list[str]]:
             if cells["head_payload_head_schema"]["valid"]
             else "fail",
             "failures_under_head": cells["base_payload_head_schema"]["errors"]
-            if authored_at == args.base_version
+            if authored_at == "base"
             and not cells["base_payload_head_schema"]["valid"]
             else [],
           }
@@ -387,22 +377,8 @@ def build_manifest(args) -> tuple[dict, list[str]]:
       old_to_new = any(m["base_payload_head_schema"] == "fail" for m in old_fix)
       new_to_old = any(m["head_payload_base_schema"] == "fail" for m in new_fix)
       guidance = upgrade_guidance(direction, not old_to_new, not new_to_old)
-      declared = (decl or {}).get(direction)
-      if args.strict and declared is not None:
-        breaking = old_to_new or new_to_old
-        if declared == "compatible" and breaking:
-          errors.append(
-            f"{name}/{direction}: declared compatible, "
-            "but fixtures show a break"
-          )
-        elif declared in ("breaking", "incompatible") and not breaking:
-          errors.append(
-            f"{name}/{direction}: declared {declared}, "
-            "but fixtures show no break"
-          )
       directions_out[direction] = {
         **guidance,
-        "declared": declared,
         "fixtures": matrix,
       }
 
@@ -412,14 +388,11 @@ def build_manifest(args) -> tuple[dict, list[str]]:
         "direct_change": info["direct"],
         "changed_files": info["changed_files"],
         "composed_extensions": sorted(dependents.get(name, ())),
-        "declared_schema_version": (decl or {}).get("schema_version"),
         "directions": directions_out,
-        "migration": (decl or {}).get("migration"),
-        "version_guidance": (decl or {}).get("version_guidance"),
       }
     )
 
-  manifest = {
+  return {
     "schema": "ucp-compatibility-manifest/v0",
     "from": {"version": args.base_version, "commit": args.base_commit},
     "to": {"version": args.head_version, "commit": args.head_commit},
@@ -434,7 +407,6 @@ def build_manifest(args) -> tuple[dict, list[str]]:
       "versions they actually support."
     ),
   }
-  return manifest, errors
 
 
 def build_guidance(capabilities: list[dict], base: str, head: str) -> list[str]:
@@ -507,10 +479,7 @@ def main() -> int:
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("--base-schemas", required=True)
   parser.add_argument("--head-schemas", required=True)
-  parser.add_argument("--fixtures", default="compatibility/fixtures")
-  parser.add_argument(
-    "--declarations", default="compatibility/declarations.json"
-  )
+  parser.add_argument("--fixtures", default="")
   parser.add_argument("--out", default="compatibility-manifest.json")
   parser.add_argument("--summary-out")
   parser.add_argument("--base-version", default="base")
@@ -518,11 +487,10 @@ def main() -> int:
   parser.add_argument("--base-commit", default="")
   parser.add_argument("--head-commit", default="")
   parser.add_argument("--ucp-schema", default="ucp-schema")
-  parser.add_argument("--strict", action="store_true")
   args = parser.parse_args()
 
   try:
-    manifest, errors = build_manifest(args)
+    manifest = build_manifest(args)
   except (ValueError, RuntimeError) as error:
     print(f"error: {error}", file=sys.stderr)
     return 1
@@ -540,11 +508,6 @@ def main() -> int:
   print(f"Wrote {out} ({len(manifest['capabilities'])} affected capabilities)")
   for line in manifest["implementer_guidance"]:
     print(f"  - {line}")
-  if errors:
-    print("\nCompatibility check errors:", file=sys.stderr)
-    for error in errors:
-      print(f"  - {error}", file=sys.stderr)
-    return 1 if args.strict else 0
   return 0
 
 

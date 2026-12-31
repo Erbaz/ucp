@@ -1,9 +1,0 @@
-{
-  "capability": "dev.ucp.shopping.checkout",
-  "schema": "shopping/checkout",
-  "op": "create",
-  "direction": "request",
-  "actor": "platform",
-  "authored_at": "head",
-  "description": "Head-version Platform create request (unchanged by PR #1224)."
-}

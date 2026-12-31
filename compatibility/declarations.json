@@ -1,9 +1,0 @@
-{
-  "dev.ucp.shopping.checkout": {
-    "schema_version": "draft",
-    "request": "compatible",
-    "response": "breaking",
-    "migration": "Businesses returning status: \"incomplete\" must include at least one actionable reason (a recoverable error in messages[], an outstanding Action in actions{}, or non-empty root ucp.request_constraints).",
-    "version_guidance": "Businesses may adopt the new checkout response contract first; Platforms on the older version can still read it. Keep the older supported_versions profile until all Businesses on that version have upgraded."
-  }
-}
