@@ -18,12 +18,12 @@ This branch establishes the clean starting layer:
 
 ## 2. Primary Test Case: PR #1224
 
-PR #1224 (`status: "incomplete"` in `dev.ucp.shopping.checkout` requiring an actionable reason) is our baseline validation target:
-- **`request`:** Unchanged → `compatible` (`[D-1, D]`).
+PR #1224 (`status: "incomplete"` in `dev.ucp.shopping.checkout` requiring an actionable reason) is our baseline validation target. The manifest stamps the exact compared pair in `from` (`version: D-1`, `commit: <sha>`) and `to` (`version: D`, `commit: <sha>`); every result below is a pairwise finding about `D-1` → `D`, not a claim about other versions or about which version stamps an implementer should set:
+- **`request`:** Unchanged → `compatible` for the `D-1` → `D` pair.
 - **`response`:**
   - `D-1` bare `incomplete` payload × `D` schema → **FAIL** (`breaking_for_old_sender`).
   - `D` `incomplete` + `messages[]` payload × `D-1` schema → **PASS**.
-- **Expected manifest outcome:** Unchanged capabilities keep `[D-1, D]`; `dev.ucp.shopping.checkout` bumps response contract to `[D]` while noting `D` Businesses can still serve `D-1` Platforms.
+- **Expected manifest outcome:** `dev.ucp.shopping.checkout` reports `compatible` for `request` and `breaking_for_old_sender` for `response`, with upgrade guidance that a `D` Business can still serve a `D-1` Platform while a `D` Platform cannot accept a bare `incomplete` from a `D-1` Business. Unchanged capabilities report `compatible` for the `D-1` → `D` pair. Version stamps in implementer profiles (`supported_versions`, `version`) remain the implementer's decision and are not emitted by this EP.
 
 ---
 
