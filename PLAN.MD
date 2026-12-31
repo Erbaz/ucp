@@ -1,7 +1,7 @@
 # EP Plan: Per-Capability Compatibility & SDK Versioning
 
 > **Discussion:** [#1300](https://github.com/Universal-Commerce-Protocol/ucp/discussions/1300)  
-> **Goal:** Eliminate global version lock-out in UCP negotiation by having CI automatically detect per-capability, directional compatibility between releases (`D-1` → `D`) and emit `compatibility-manifest.json` so SDKs (`python-sdk`, `js-sdk`) stamp `supported_versions` per capability—with **zero** manual PR declarations or hand-written fixtures.
+> **Scope (EP 1 — Advisory Decision Support):** Automatically compute per-capability, directional compatibility (`D-1` → `D`) in CI and emit `compatibility-manifest.json` so SDKs and implementers know which capabilities remain compatible across versions—with **zero** manual PR declarations or hand-written fixtures, and **zero** changes to UCP's normative negotiation rules. *(Automatic SDK version stamping / profile helpers can follow in a subsequent EP.)*
 
 ---
 
@@ -40,10 +40,13 @@ flowchart LR
 ```
 
 1. **`$ref` Closure & Diff:** Prunes unchanged capabilities immediately; catches indirect impacts from shared `common/types/*` edits.
-2. **Computed Fixture Generator:** Mechanically produces minimal valid payloads per schema branch (`required`, `enum`, `if/then`, `anyOf`)—no manual PR fixtures.
+2. **Computed Fixture Generator:** Mechanically produces minimal valid payloads per diffed schema branch (`required`, `enum`, `if/then`, `anyOf`, `minLength`)—no manual PR fixtures.
+   - **Invariant 1 (Self-validation):** Every generated `D-1` payload must pass `D-1`, and every `D` payload must pass `D`, before measuring cross-version breaks.
+   - **Invariant 2 (Diff-driven targeting):** Generation must target the changed constraints (e.g., `if status == "incomplete"`), not generic minimal payloads.
 3. **Cross-Validator (`ucp-schema validate`):** Evaluates `D-1` payloads against `D` schemas and `D` payloads against `D-1` schemas per `(capability, op, direction)`.
-4. **Version Convergence:** Maps directional results into per-capability `supported_versions` (`[D-1, D]` for compatible/unchanged; `[D]` + rollout guidance for breaking).
-5. **SDK Sync:** `python-sdk` and `js-sdk` consume `compatibility_manifest` to update capability version stamps selectively.
+4. **Advisory Compatibility Manifest (`compatibility-manifest.json`):** Reports per-capability compatibility status (`compatible`, `breaking_for_old_sender`, `breaking_for_new_sender`, `incompatible_both_directions`) and upgrade-order guidance.
+   - **PR Gate (`compatibility.yml`):** Fails if a changed capability has no generated witness, or if a breaking direction is detected without a breaking-change notice.
+   - **SDK Sync (`dispatch-sdk-sync.yml`):** Non-blocking; attaches `compatibility_manifest` to `ucp-schemas-updated` so SDKs can surface it (e.g., bundled `compatibility-manifest.json` + migration notes in the sync PR) while leaving profile `version` / `supported_versions` decisions to the implementer.
 
 ---
 
