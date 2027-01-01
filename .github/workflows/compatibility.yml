@@ -23,6 +23,8 @@ on:
     branches:
       - main
       - "release/**"
+      - "variant-*"
+      - "proposal/*"
     paths:
       - "source/schemas/**"
       - "compatibility/**"
