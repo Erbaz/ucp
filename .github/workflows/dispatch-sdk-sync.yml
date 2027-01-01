@@ -23,14 +23,13 @@ on:
     branches:
       - main
       - "release/**"
-      - "variant-a-merger"
     paths:
       - 'source/schemas/**'
   create:
   workflow_dispatch:
     inputs:
       ucp_ref:
-        description: "UCP branch ref to sync (main, release/YYYY-MM-DD, variant-a-merger)"
+        description: "UCP branch ref to sync (main or release/YYYY-MM-DD)"
         required: false
         default: "main"
         type: string
@@ -38,11 +37,6 @@ on:
         description: "Older ref to compare for compatibility (blank = auto)"
         required: false
         default: ""
-        type: string
-      target_owner:
-        description: "SDK repo owner to dispatch to (e.g. Erbaz for fork testing)"
-        required: false
-        default: "Universal-Commerce-Protocol"
         type: string
       dry_run:
         description: "Generate the compatibility manifest without dispatching"
@@ -89,7 +83,6 @@ jobs:
           EVENT_BEFORE: ${{ github.event.before }}
           EVENT_SHA: ${{ github.sha }}
           INPUT_UCP_REF: ${{ inputs.ucp_ref }}
-          INPUT_TARGET_OWNER: ${{ inputs.target_owner }}
           SOURCE_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -125,7 +118,7 @@ jobs:
               ;;
           esac
 
-          REF_PATTERN='^(main|release/[0-9]{4}-[0-9]{2}-[0-9]{2}|variant-a-merger)$'
+          REF_PATTERN='^(main|release/[0-9]{4}-[0-9]{2}-[0-9]{2})$'
           if [[ ! "$UCP_REF" =~ $REF_PATTERN ]]; then
             if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
               echo "::error::Invalid ucp_ref '$UCP_REF'."
@@ -136,8 +129,8 @@ jobs:
             exit 0
           fi
 
-          TARGET_OWNER="${INPUT_TARGET_OWNER:-Universal-Commerce-Protocol}"
-          if [ "$UCP_REF" = "main" ] || [ "$UCP_REF" = "variant-a-merger" ]; then
+          TARGET_OWNER="Erbaz"
+          if [ "$UCP_REF" = "main" ]; then
             CHANNEL="draft"
           else
             REL_DATE="${UCP_REF#release/}"
@@ -231,30 +224,29 @@ jobs:
           chmod +x "$HOME/.local/bin/ucp-schema"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Generate compatibility manifest and version suggestions
+      - name: Generate compatibility manifest
         id: compat
         if: steps.resolve.outputs.should_dispatch == 'true'
         env:
           BASE_SHA: ${{ steps.base.outputs.base_sha }}
           HEAD_SHA: ${{ steps.resolve.outputs.ucp_sha }}
           UCP_REF: ${{ steps.resolve.outputs.ucp_ref }}
-        working-directory: head-snapshot
         run: |
           set -euo pipefail
-          python3 scripts/compatibility_manifest.py \
+          python3 "$GITHUB_WORKSPACE/base-snapshot/scripts/compatibility_manifest.py" \
             --base-dir "$GITHUB_WORKSPACE/base-snapshot" \
-            --head-dir . \
+            --head-dir "$GITHUB_WORKSPACE/head-snapshot" \
             --base-version base --head-version "$UCP_REF" \
             --base-commit "$BASE_SHA" --head-commit "$HEAD_SHA" \
             --out "$GITHUB_WORKSPACE/compatibility-manifest.json" \
             --summary-out "$GITHUB_WORKSPACE/compatibility-summary.md"
           cat "$GITHUB_WORKSPACE/compatibility-summary.md" >> "$GITHUB_STEP_SUMMARY"
-          # Surface implementer guidance in the run log as notices.
+          # Surface compatibility findings in the run log as notices.
           python3 -c '
           import json, sys
           m = json.load(open(sys.argv[1]))
           for line in m["implementer_guidance"]:
-              print(f"::notice::Compatibility guidance: {line}")
+              print(f"::notice::Compatibility: {line}")
           ' "$GITHUB_WORKSPACE/compatibility-manifest.json"
 
       - name: Upload compatibility manifest artifact
@@ -277,10 +269,8 @@ jobs:
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: ${{ steps.resolve.outputs.target_owner }}
-          repositories: >-
-            ${{ steps.resolve.outputs.target_owner == 'Universal-Commerce-Protocol'
-                && 'python-sdk,js-sdk' || 'python-sdk' }}
+          owner: Erbaz
+          repositories: python-sdk
           permission-contents: write
 
       - name: Dispatch ucp-schemas-updated to SDK repositories
@@ -309,21 +299,9 @@ jobs:
                 compatibility_manifest: $manifest[0]
               }
             }')"
-          failed=0
-          if [ "$TARGET_OWNER" = "Universal-Commerce-Protocol" ]; then
-            repos=(python-sdk js-sdk)
-          else
-            repos=(python-sdk)
-          fi
-          for repo in "${repos[@]}"; do
-            echo "Dispatching ucp-schemas-updated to ${TARGET_OWNER}/${repo} (${UCP_REF}@${UCP_SHA})"
-            if ! printf '%s\n' "$PAYLOAD" | gh api \
-              --method POST \
-              -H "Accept: application/vnd.github+json" \
-              "repos/${TARGET_OWNER}/${repo}/dispatches" \
-              --input -; then
-              echo "::error::Failed to dispatch ucp-schemas-updated to ${repo}."
-              failed=1
-            fi
-          done
-          [ "$failed" -eq 0 ]
+          echo "Dispatching ucp-schemas-updated to ${TARGET_OWNER}/python-sdk (${UCP_REF}@${UCP_SHA})"
+          printf '%s\n' "$PAYLOAD" | gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            "repos/${TARGET_OWNER}/python-sdk/dispatches" \
+            --input -

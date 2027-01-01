@@ -28,3 +28,29 @@ python3 scripts/compatibility_manifest.py \
   --base-commit <sha> --head-commit <sha> \
   --out compatibility-manifest.json --summary-out summary.md
 ```
+
+## CI integration (Erbaz fork)
+
+- `.github/workflows/compatibility.yml`: runs on PRs to `main`, `release/**`,
+  `variant-*`, and `proposal/*`; uploads the `compatibility-manifest` artifact
+  and actor-oriented step summary.
+- `.github/workflows/dispatch-sdk-sync.yml`: runs on `push` to `main` and
+  `release/**` (when `source/schemas/**` changes), on `create` of a
+  `release/*` branch, and on manual `workflow_dispatch`. It resolves the pushed
+  branch name and 40-char commit SHA, generates the compatibility manifest,
+  uploads it as the `compatibility-manifest` artifact, and dispatches
+  `ucp-schemas-updated` with `compatibility_manifest` in `client_payload` to
+  `Erbaz/python-sdk` only. `workflow_dispatch` supports `dry_run: true` to
+  generate the manifest without dispatching.
+
+Required repository secrets in `Erbaz/ucp` for the dispatch step:
+
+- `APP_ID` and `APP_PRIVATE_KEY` for a GitHub App installed on
+  `Erbaz/python-sdk` with **Contents: read and write** and repository dispatch
+  access. Without these secrets the manifest is still generated and uploaded,
+  but no dispatch is sent.
+
+The SDK workflow (`Erbaz/python-sdk/.github/workflows/sync-models.yml`) handles
+`ucp-schemas-updated` by pushing a sync branch and creating/updating a PR into
+`main` (or the corresponding release branch); it does not push generated files
+directly to `main`.
