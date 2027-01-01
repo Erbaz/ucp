@@ -90,15 +90,14 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Compute compatibility manifest
-        working-directory: head-snapshot
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          python3 scripts/compatibility_manifest.py \
+          python3 "$GITHUB_WORKSPACE/base-snapshot/scripts/compatibility_manifest.py" \
             --base-dir "$GITHUB_WORKSPACE/base-snapshot" \
-            --head-dir . \
+            --head-dir "$GITHUB_WORKSPACE/head-snapshot" \
             --base-version base --head-version head \
             --base-commit "$BASE_SHA" --head-commit "$HEAD_SHA" \
             --out "$GITHUB_WORKSPACE/compatibility-manifest.json" \
