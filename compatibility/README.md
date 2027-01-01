@@ -13,7 +13,10 @@ See [PLAN.MD](../PLAN.MD) for the EP roadmap and computed-fixture variants.
 2. Reports directly changed and indirectly affected capabilities.
 3. Accepts computed fixtures (`--fixtures`) when provided and cross-validates
    them against both snapshots via `ucp-schema validate`.
-4. Emits `compatibility-manifest.json` and a Markdown step summary.
+4. Emits `compatibility-manifest.json` and a Markdown step summary rendered
+   by `scripts/render_compatibility_summary.py` from
+   `scripts/templates/compatibility_summary.md.tmpl` (stdlib `string.Template`;
+   actor-oriented views with no version or profile advice).
 
 ## Running locally
 

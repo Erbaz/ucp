@@ -442,46 +442,10 @@ def build_guidance(capabilities: list[dict], base: str, head: str) -> list[str]:
 
 
 def render_summary(manifest: dict) -> str:
-  """Render a GitHub step summary of the manifest."""
-  lines = [
-    "## Compatibility manifest (prototype)",
-    "",
-    f"From `{manifest['from']['version']}` "
-    f"(`{manifest['from']['commit'][:12]}`) to "
-    f"`{manifest['to']['version']}` (`{manifest['to']['commit'][:12]}`)",
-    "",
-    f"Changed schema files: {len(manifest['diff']['modified'])} modified, "
-    f"{len(manifest['diff']['added'])} added, "
-    f"{len(manifest['diff']['removed'])} removed.",
-    "",
-    "| Capability | Direction | Status | Upgrade first |",
-    "| --- | --- | --- | --- |",
-  ]
-  for cap in manifest["capabilities"]:
-    for direction, info in cap["directions"].items():
-      lines.append(
-        f"| `{cap['capability']}` | {direction} | `{info['status']}` | "
-        f"{', '.join(info['upgrade_first']) or 'independent'} |"
-      )
-  lines.extend(["", "### Version suggestions for implementers", ""])
-  if manifest["implementer_guidance"]:
-    lines.extend(f"- {line}" for line in manifest["implementer_guidance"])
-  else:
-    lines.append("- No directional contract breaks detected by the fixtures.")
-  indirect = [
-    c["capability"] for c in manifest["capabilities"] if not c["direct_change"]
-  ]
-  if indirect:
-    lines.extend(
-      [
-        "",
-        "### Indirectly affected via shared `$ref`s (review, no fixtures yet)",
-        "",
-        ", ".join(f"`{name}`" for name in indirect),
-      ]
-    )
-  lines.extend(["", f"> {manifest['limitations']}", ""])
-  return "\n".join(lines)
+  """Render the GitHub step summary via the dedicated template renderer."""
+  import render_compatibility_summary
+
+  return render_compatibility_summary.render(manifest)
 
 
 def main() -> int:

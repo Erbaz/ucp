@@ -1,0 +1,29 @@
+## Compatibility manifest (prototype)
+
+From `$from_version` (`$from_commit`) to `$to_version` (`$to_commit`)
+
+Changed schema files: $modified modified, $added added, $removed removed.
+
+### Capabilities incompatible with a `$from_version` counterparty after updating to `$to_version`
+
+$incompatible_lines
+
+### If you are a Business
+
+| Capability | Direction (your role) | You on $to_version, Platform on $from_version | You on $from_version, Platform on $to_version | Compatible |
+| --- | --- | --- | --- | --- |
+$business_rows
+
+### If you are a Platform
+
+| Capability | Direction (your role) | You on $to_version, Business on $from_version | You on $from_version, Business on $to_version | Compatible |
+| --- | --- | --- | --- | --- |
+$platform_rows
+
+`Compatible` is `Yes` only when both mixed-version pairings pass for that direction. If you are not upgrading, read the column where you are on `$from_version`.
+
+### Indirectly affected via shared `$$ref`s (review, no fixtures yet)
+
+$indirect_line
+
+> $limitations
