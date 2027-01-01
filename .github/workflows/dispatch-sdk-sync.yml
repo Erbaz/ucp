@@ -235,8 +235,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/compatibility_manifest.py \
-            --base-schemas "$GITHUB_WORKSPACE/base-snapshot/source/schemas" \
-            --head-schemas source/schemas \
+            --base-dir "$GITHUB_WORKSPACE/base-snapshot" \
+            --head-dir . \
             --base-version base --head-version "$UCP_REF" \
             --base-commit "$BASE_SHA" --head-commit "$HEAD_SHA" \
             --out "$GITHUB_WORKSPACE/compatibility-manifest.json" \

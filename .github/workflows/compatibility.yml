@@ -27,6 +27,7 @@ on:
       - "source/schemas/**"
       - "compatibility/**"
       - "scripts/compatibility_manifest.py"
+      - "scripts/generate_fixtures_*.py"
   workflow_dispatch:
     inputs:
       base_ref:
@@ -93,8 +94,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/compatibility_manifest.py \
-            --base-schemas "$GITHUB_WORKSPACE/base-snapshot/source/schemas" \
-            --head-schemas source/schemas \
+            --base-dir "$GITHUB_WORKSPACE/base-snapshot" \
+            --head-dir . \
             --base-version base --head-version head \
             --base-commit "$BASE_SHA" --head-commit "$HEAD_SHA" \
             --out "$GITHUB_WORKSPACE/compatibility-manifest.json" \

@@ -50,6 +50,7 @@ META_KEYS = {
   "actor",
   "authored_at",
   "description",
+  "source",
 }
 DIRECTION_ACTORS = {
   "request": ("platform", "business"),
@@ -397,6 +398,15 @@ def build_manifest(args) -> dict:
     "from": {"version": args.base_version, "commit": args.base_commit},
     "to": {"version": args.head_version, "commit": args.head_commit},
     "diff": diff,
+    "coverage": {
+      "witnesses": len(fixtures),
+      "capabilities_with_witnesses": sorted(
+        c["capability"] for c in capabilities_out if c["directions"]
+      ),
+      "capabilities_without_witnesses": sorted(
+        c["capability"] for c in capabilities_out if not c["directions"]
+      ),
+    },
     "capabilities": capabilities_out,
     "implementer_guidance": build_guidance(
       capabilities_out, args.base_version, args.head_version
@@ -477,8 +487,10 @@ def render_summary(manifest: dict) -> str:
 def main() -> int:
   """Parse arguments, write the manifest, and return an exit code."""
   parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument("--base-schemas", required=True)
-  parser.add_argument("--head-schemas", required=True)
+  parser.add_argument("--base-dir")
+  parser.add_argument("--head-dir")
+  parser.add_argument("--base-schemas")
+  parser.add_argument("--head-schemas")
   parser.add_argument("--fixtures", default="")
   parser.add_argument("--out", default="compatibility-manifest.json")
   parser.add_argument("--summary-out")
@@ -487,13 +499,41 @@ def main() -> int:
   parser.add_argument("--base-commit", default="")
   parser.add_argument("--head-commit", default="")
   parser.add_argument("--ucp-schema", default="ucp-schema")
+  parser.add_argument("--max-per-direction", type=int, default=4)
   args = parser.parse_args()
+
+  temp_fixtures = None
+  if args.base_dir and args.head_dir:
+    if not args.base_schemas:
+      args.base_schemas = str(Path(args.base_dir) / "source/schemas")
+    if not args.head_schemas:
+      args.head_schemas = str(Path(args.head_dir) / "source/schemas")
+    if not args.fixtures:
+      import tempfile
+
+      import generate_fixtures_sdk_scoped as gen
+
+      temp_fixtures = tempfile.TemporaryDirectory(prefix="ucp-witnesses-")
+      args.fixtures = temp_fixtures.name
+      for tag, root in (("base", args.base_dir), ("head", args.head_dir)):
+        gen.write_witnesses(
+          gen.collect(Path(root), tag, args.max_per_direction),
+          tag,
+          Path(args.fixtures),
+        )
+  if not args.base_schemas or not args.head_schemas:
+    parser.error(
+      "provide --base-dir/--head-dir or --base-schemas/--head-schemas"
+    )
 
   try:
     manifest = build_manifest(args)
   except (ValueError, RuntimeError) as error:
     print(f"error: {error}", file=sys.stderr)
     return 1
+  finally:
+    if temp_fixtures is not None:
+      temp_fixtures.cleanup()
 
   out = Path(args.out)
   out.parent.mkdir(parents=True, exist_ok=True)
