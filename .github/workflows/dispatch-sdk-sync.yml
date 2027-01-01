@@ -24,10 +24,7 @@ on:
       - main
       - "release/**"
     paths:
-      - 'source/schemas/*.json'
-      - 'source/schemas/common/**'
-      - 'source/schemas/transports/**'
-      - 'source/schemas/shopping/**'
+      - 'source/schemas/**'
   create:
   workflow_dispatch:
     inputs:
@@ -36,6 +33,16 @@ on:
         required: false
         default: "main"
         type: string
+      base_ref:
+        description: "Older ref to compare for compatibility (blank = auto)"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Generate the compatibility manifest without dispatching"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: >-
@@ -50,20 +57,20 @@ jobs:
   dispatch-sdk-sync:
     name: Dispatch SDK Schema Sync
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    env:
+      APP_ID: ${{ secrets.APP_ID }}
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
     if: >-
-      github.repository == 'Universal-Commerce-Protocol/ucp' &&
+      github.event_name == 'workflow_dispatch' ||
       (
-        github.event_name == 'workflow_dispatch' ||
-        (
-          github.event_name == 'create' &&
-          github.event.ref_type == 'branch' &&
-          startsWith(github.event.ref, 'release/')
-        ) ||
-        (
-          github.event_name == 'push' &&
-          github.event.before != '0000000000000000000000000000000000000000'
-        )
+        github.event_name == 'create' &&
+        github.event.ref_type == 'branch' &&
+        startsWith(github.event.ref, 'release/')
+      ) ||
+      (
+        github.event_name == 'push' &&
+        github.event.before != '0000000000000000000000000000000000000000'
       )
     steps:
       - name: Resolve and validate target ref and commit SHA
@@ -122,6 +129,7 @@ jobs:
             exit 0
           fi
 
+          TARGET_OWNER="Erbaz"
           if [ "$UCP_REF" = "main" ]; then
             CHANNEL="draft"
           else
@@ -154,49 +162,146 @@ jobs:
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "ucp_ref=$UCP_REF" >> "$GITHUB_OUTPUT"
           echo "ucp_sha=$UCP_SHA" >> "$GITHUB_OUTPUT"
+          echo "target_owner=$TARGET_OWNER" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout head snapshot
+        if: steps.resolve.outputs.should_dispatch == 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ steps.resolve.outputs.ucp_sha }}
+          fetch-depth: 0
+          path: head-snapshot
+
+      - name: Resolve base ref for compatibility comparison
+        id: base
+        if: steps.resolve.outputs.should_dispatch == 'true'
+        env:
+          INPUT_BASE_REF: ${{ inputs.base_ref }}
+          UCP_REF: ${{ steps.resolve.outputs.ucp_ref }}
+        working-directory: head-snapshot
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_BASE_REF:-}" ]; then
+            BASE_REF="$INPUT_BASE_REF"
+          else
+            # Pick the latest release branch strictly older than UCP_REF, else HEAD~1.
+            BASE_REF="$(git branch -r --list 'origin/release/*' \
+              | sed 's|origin/release/||' | tr -d ' ' \
+              | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' \
+              | grep -vxF "${UCP_REF#release/}" \
+              | sort -V | tail -n 1 || true)"
+            if [ -z "$BASE_REF" ]; then
+              BASE_REF="HEAD~1"
+            else
+              BASE_REF="origin/release/$BASE_REF"
+            fi
+          fi
+          BASE_SHA="$(git rev-parse "${BASE_REF}^{commit}")"
+          echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "Comparing $BASE_REF ($BASE_SHA) -> $UCP_REF"
+
+      - name: Checkout base snapshot
+        if: steps.resolve.outputs.should_dispatch == 'true'
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ steps.base.outputs.base_sha }}
+          path: base-snapshot
+
+      - name: Install ucp-schema (prebuilt Linux binary)
+        if: steps.resolve.outputs.should_dispatch == 'true'
+        run: |
+          set -euo pipefail
+          VERSION="2.2.0"
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/ucp-schema" \
+            "https://github.com/Universal-Commerce-Protocol/ucp-schema/releases/download/v${VERSION}/ucp-schema-linux-x86_64"
+          curl -fsSL -o /tmp/ucp-schema-SHA256SUMS \
+            "https://github.com/Universal-Commerce-Protocol/ucp-schema/releases/download/v${VERSION}/SHA256SUMS"
+          grep ' ucp-schema-linux-x86_64$' /tmp/ucp-schema-SHA256SUMS \
+            | sed "s/ucp-schema-linux-x86_64/ucp-schema/" \
+            | (cd "$HOME/.local/bin" && sha256sum -c -)
+          chmod +x "$HOME/.local/bin/ucp-schema"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Generate compatibility manifest
+        id: compat
+        if: steps.resolve.outputs.should_dispatch == 'true'
+        env:
+          BASE_SHA: ${{ steps.base.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.resolve.outputs.ucp_sha }}
+          UCP_REF: ${{ steps.resolve.outputs.ucp_ref }}
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/base-snapshot/scripts/compatibility_manifest.py" \
+            --base-dir "$GITHUB_WORKSPACE/base-snapshot" \
+            --head-dir "$GITHUB_WORKSPACE/head-snapshot" \
+            --base-version base --head-version "$UCP_REF" \
+            --base-commit "$BASE_SHA" --head-commit "$HEAD_SHA" \
+            --out "$GITHUB_WORKSPACE/compatibility-manifest.json" \
+            --summary-out "$GITHUB_WORKSPACE/compatibility-summary.md"
+          cat "$GITHUB_WORKSPACE/compatibility-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          # Surface compatibility findings in the run log as notices.
+          python3 -c '
+          import json, sys
+          m = json.load(open(sys.argv[1]))
+          for line in m["implementer_guidance"]:
+              print(f"::notice::Compatibility: {line}")
+          ' "$GITHUB_WORKSPACE/compatibility-manifest.json"
+
+      - name: Upload compatibility manifest artifact
+        if: steps.resolve.outputs.should_dispatch == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compatibility-manifest
+          path: |
+            compatibility-manifest.json
+            compatibility-summary.md
 
       - name: Generate GitHub App Token
         id: app-token
-        if: steps.resolve.outputs.should_dispatch == 'true'
+        if: >-
+          steps.resolve.outputs.should_dispatch == 'true' &&
+          inputs.dry_run != true &&
+          env.APP_ID != '' &&
+          env.APP_PRIVATE_KEY != ''
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: Universal-Commerce-Protocol
-          repositories: python-sdk,js-sdk
+          owner: Erbaz
+          repositories: python-sdk
           permission-contents: write
 
       - name: Dispatch ucp-schemas-updated to SDK repositories
-        if: steps.resolve.outputs.should_dispatch == 'true'
+        if: >-
+          steps.resolve.outputs.should_dispatch == 'true' &&
+          steps.app-token.outputs.token != ''
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           CHANNEL: ${{ steps.resolve.outputs.channel }}
           UCP_REF: ${{ steps.resolve.outputs.ucp_ref }}
           UCP_SHA: ${{ steps.resolve.outputs.ucp_sha }}
+          TARGET_OWNER: ${{ steps.resolve.outputs.target_owner }}
         run: |
           set -euo pipefail
           PAYLOAD="$(jq -n \
             --arg channel "$CHANNEL" \
             --arg ucp_ref "$UCP_REF" \
             --arg ucp_sha "$UCP_SHA" \
+            --slurpfile manifest "$GITHUB_WORKSPACE/compatibility-manifest.json" \
             '{
               event_type: "ucp-schemas-updated",
               client_payload: {
                 channel: $channel,
                 ucp_ref: $ucp_ref,
-                ucp_sha: $ucp_sha
+                ucp_sha: $ucp_sha,
+                compatibility_manifest: $manifest[0]
               }
             }')"
-          failed=0
-          for repo in python-sdk js-sdk; do
-            echo "Dispatching ucp-schemas-updated to ${repo} (${UCP_REF}@${UCP_SHA})"
-            if ! printf '%s\n' "$PAYLOAD" | gh api \
-              --method POST \
-              -H "Accept: application/vnd.github+json" \
-              "repos/Universal-Commerce-Protocol/${repo}/dispatches" \
-              --input -; then
-              echo "::error::Failed to dispatch ucp-schemas-updated to ${repo}."
-              failed=1
-            fi
-          done
-          [ "$failed" -eq 0 ]
+          echo "Dispatching ucp-schemas-updated to ${TARGET_OWNER}/python-sdk (${UCP_REF}@${UCP_SHA})"
+          printf '%s\n' "$PAYLOAD" | gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            "repos/${TARGET_OWNER}/python-sdk/dispatches" \
+            --input -

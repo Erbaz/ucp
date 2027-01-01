@@ -1,0 +1,114 @@
+---
+#   Copyright 2026 UCP Authors
+#
+#   Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+#   Unless required by applicable law or agreed to in writing, software
+#   distributed under the License is distributed on an "AS IS" BASIS,
+#   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#   See the License for the specific language governing permissions and
+#   limitations under the License.
+
+name: Compatibility Manifest Check
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches:
+      - main
+      - "release/**"
+      - "variant-*"
+      - "proposal/*"
+    paths:
+      - "source/schemas/**"
+      - "compatibility/**"
+      - "scripts/compatibility_manifest.py"
+      - "scripts/generate_fixtures_*.py"
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Older ref to compare (blank = PR base / HEAD~1)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  compatibility-check:
+    name: Per-capability compatibility check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          path: head-snapshot
+
+      - name: Resolve base commit
+        id: base
+        working-directory: head-snapshot
+        env:
+          INPUT_BASE_REF: ${{ inputs.base_ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_BASE_REF:-}" ]; then
+            BASE_REF="$INPUT_BASE_REF"
+          elif [ -n "${PR_BASE_SHA:-}" ]; then
+            BASE_REF="$PR_BASE_SHA"
+          else
+            BASE_REF="HEAD~1"
+          fi
+          echo "sha=$(git rev-parse "${BASE_REF}^{commit}")" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout base snapshot
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ steps.base.outputs.sha }}
+          path: base-snapshot
+
+      - name: Install ucp-schema (prebuilt Linux binary)
+        run: |
+          set -euo pipefail
+          VERSION="2.2.0"
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/ucp-schema" \
+            "https://github.com/Universal-Commerce-Protocol/ucp-schema/releases/download/v${VERSION}/ucp-schema-linux-x86_64"
+          curl -fsSL -o /tmp/ucp-schema-SHA256SUMS \
+            "https://github.com/Universal-Commerce-Protocol/ucp-schema/releases/download/v${VERSION}/SHA256SUMS"
+          grep ' ucp-schema-linux-x86_64$' /tmp/ucp-schema-SHA256SUMS \
+            | sed "s/ucp-schema-linux-x86_64/ucp-schema/" \
+            | (cd "$HOME/.local/bin" && sha256sum -c -)
+          chmod +x "$HOME/.local/bin/ucp-schema"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Compute compatibility manifest
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/base-snapshot/scripts/compatibility_manifest.py" \
+            --base-dir "$GITHUB_WORKSPACE/base-snapshot" \
+            --head-dir "$GITHUB_WORKSPACE/head-snapshot" \
+            --base-version base --head-version head \
+            --base-commit "$BASE_SHA" --head-commit "$HEAD_SHA" \
+            --out "$GITHUB_WORKSPACE/compatibility-manifest.json" \
+            --summary-out "$GITHUB_WORKSPACE/compatibility-summary.md"
+          cat "$GITHUB_WORKSPACE/compatibility-summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload compatibility manifest artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compatibility-manifest
+          path: |
+            compatibility-manifest.json
+            compatibility-summary.md
