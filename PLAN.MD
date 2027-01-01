@@ -12,7 +12,10 @@ evaluate(D-1 root, D root) -> compatibility-manifest.json
 ```
 
 Same inputs, same manifest schema, same CI wiring as Variants B and C. Only the
-internal witness strategy below differs.
+internal witness strategy below differs. The SDK-side companion
+(`Erbaz/python-sdk` branch `feat/compatibility-manifest`, which bundles the
+manifest into the sync PR) is shared unchanged by all variants; see the baseline
+`PLAN.MD` on `proposal/compatibility-manifest`.
 
 ## Internal strategy
 
