@@ -124,6 +124,11 @@
       "format": "date-time",
       "description": "Cart expiry timestamp (RFC 3339). Optional.",
       "ucp_request": "omit"
+    },
+    "merchant_note": {
+      "type": "string",
+      "description": "Optional human-readable note from the merchant about the cart (for example, estimated fulfillment timing).",
+      "ucp_request": "omit"
     }
   }
 }
