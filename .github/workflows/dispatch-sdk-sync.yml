@@ -278,7 +278,9 @@ jobs:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           owner: ${{ steps.resolve.outputs.target_owner }}
-          repositories: python-sdk,js-sdk
+          repositories: >-
+            ${{ steps.resolve.outputs.target_owner == 'Universal-Commerce-Protocol'
+                && 'python-sdk,js-sdk' || 'python-sdk' }}
           permission-contents: write
 
       - name: Dispatch ucp-schemas-updated to SDK repositories
@@ -308,7 +310,12 @@ jobs:
               }
             }')"
           failed=0
-          for repo in python-sdk js-sdk; do
+          if [ "$TARGET_OWNER" = "Universal-Commerce-Protocol" ]; then
+            repos=(python-sdk js-sdk)
+          else
+            repos=(python-sdk)
+          fi
+          for repo in "${repos[@]}"; do
             echo "Dispatching ucp-schemas-updated to ${TARGET_OWNER}/${repo} (${UCP_REF}@${UCP_SHA})"
             if ! printf '%s\n' "$PAYLOAD" | gh api \
               --method POST \
