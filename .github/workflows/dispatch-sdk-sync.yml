@@ -219,7 +219,8 @@ jobs:
             "https://github.com/Universal-Commerce-Protocol/ucp-schema/releases/download/v${VERSION}/ucp-schema-linux-x86_64"
           curl -fsSL -o /tmp/ucp-schema-SHA256SUMS \
             "https://github.com/Universal-Commerce-Protocol/ucp-schema/releases/download/v${VERSION}/SHA256SUMS"
-          sed "s/ucp-schema-linux-x86_64/ucp-schema/" /tmp/ucp-schema-SHA256SUMS \
+          grep ' ucp-schema-linux-x86_64$' /tmp/ucp-schema-SHA256SUMS \
+            | sed "s/ucp-schema-linux-x86_64/ucp-schema/" \
             | (cd "$HOME/.local/bin" && sha256sum -c -)
           chmod +x "$HOME/.local/bin/ucp-schema"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
